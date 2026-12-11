@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf
+
+      # tauri-build 要求 sidecar 就位。lbin 引擎不在本仓，CI 只放占位文件，
+      # 让编译与单元测试能跑；真实 sidecar 由发布流水线现编。
+      - name: Provide lbin sidecar placeholder
+        run: |
+          mkdir -p binaries
+          triple="$(rustc -vV | sed -n 's/^host: //p')"
+          : > "binaries/lbin-$triple"
+          chmod +x "binaries/lbin-$triple"
+
+      - name: Check
+        run: cargo check --all-targets
+
+      - name: Test
+        run: cargo test
+
+      # 回归守卫：ui 构建会清空 frontend/，源码资产（i18n 文案）不能放在那里。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+
+      - name: Build frontend
+        working-directory: ui
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Test after frontend build
+        run: cargo test
