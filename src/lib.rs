@@ -7,9 +7,11 @@ pub use error::AppError;
 
 type Messages = BTreeMap<String, BTreeMap<String, String>>;
 
+/// 文案是源码资产：放在仓库根的 `i18n/`，不进 `frontend/`（那是 ui 构建产物目录，
+/// `emptyOutDir` 会把里头的东西整个删掉）。
 #[tauri::command]
 fn office_messages() -> Result<Messages, String> {
-    toml::from_str(include_str!("../frontend/i18n/messages.toml"))
+    toml::from_str(include_str!("../i18n/messages.toml"))
         .map_err(|error| error.to_string())
 }
 
