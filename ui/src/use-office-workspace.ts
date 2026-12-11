@@ -1,8 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { chooseOfficeFile, fileName, officeBridge, recommendedCommand, type OfficeCommand, type OfficeOutput } from "./office-bridge";
+import { BRIDGE_MISSING, chooseOfficeFile, fileName, officeBridge, recommendedCommand, type OfficeCommand, type OfficeOutput } from "./office-bridge";
+import { useT } from "./i18n";
 
 interface OfficeResult extends OfficeOutput { file: string; command: string; elapsed: number }
+
+/** 统一提取错误文本：IPC 拒绝值不一定是 Error 实例。 */
+function describe(failure: unknown): string {
+  return failure instanceof Error ? failure.message : String(failure);
+}
+
 export function useOfficeWorkspace() {
+  const t = useT();
   const [commands, setCommands] = useState<OfficeCommand[]>([]);
   const [file, setFile] = useState<string | null>(null);
   const [command, setCommand] = useState("office-info");
@@ -25,28 +33,31 @@ export function useOfficeWorkspace() {
     try {
       const bridge = officeBridge();
       bridge.core.invoke<OfficeCommand[]>("office_commands").then(items => {
-        if (!Array.isArray(items) || items.some(item => typeof item.name !== "string" || typeof item.hint !== "string")) throw new Error("工具清单格式错误，请重新安装当前版本。");
+        if (!Array.isArray(items) || items.some(item => typeof item.name !== "string" || typeof item.hint !== "string")) throw new Error(t("err_commands_invalid"));
         if (alive) setCommands(items);
-      }).catch(failure => { if (alive) setError(String(failure)); });
+      }).catch(failure => { if (alive) setError(describe(failure)); });
       bridge.window.getCurrentWindow().onDragDropEvent(event => {
         if (!alive) return;
         setDragging(event.payload.type === "enter" || event.payload.type === "over");
         if (event.payload.type === "drop") {
           setDragging(false);
           if (event.payload.paths?.length === 1) selectFile(event.payload.paths[0]);
-          else if (!locked.current) setError("每次请拖入一个文件，读取完毕后可以选择下一份。");
+          else if (!locked.current) setError(t("err_drop_single"));
         }
-      }).then(stop => { if (alive) unlisten = stop; else stop(); }).catch(failure => { if (alive) setError(`拖入文件不可用，请使用选择文件按钮。${String(failure)}`); });
-    } catch (failure) { setError(String(failure)); }
+      }).then(stop => { if (alive) unlisten = stop; else stop(); })
+        .catch(failure => { if (alive) setError(t("err_drag_unavailable", { error: describe(failure) })); });
+    } catch (failure) {
+      setError(describe(failure) === BRIDGE_MISSING ? t("bridge_missing") : describe(failure));
+    }
     return () => { alive = false; unlisten?.(); };
-  }, [selectFile]);
+  }, [selectFile, t]);
 
   async function pickFile() {
     if (locked.current) return;
     try {
-      const path = await chooseOfficeFile();
+      const path = await chooseOfficeFile({ title: t("pick_title"), officeFiles: t("office_files"), allFiles: t("all_files") });
       if (typeof path === "string") selectFile(path);
-    } catch (failure) { setError(String(failure)); }
+    } catch (failure) { setError(describe(failure)); }
   }
 
   async function readFile() {
@@ -56,9 +67,11 @@ export function useOfficeWorkspace() {
     const started = performance.now();
     try {
       const output = await officeBridge().core.invoke<OfficeOutput>("office_run", { command: request.command, path: request.file });
-      if (typeof output.json !== "string") throw new Error("工具返回的原始 JSON 缺失，请重新安装当前版本。");
+      if (typeof output.json !== "string") throw new Error(t("err_json_missing"));
       setResult({ ...request, ...output, elapsed: performance.now() - started });
-    } catch (failure) { setError(`未能读取 ${fileName(request.file)}：${String(failure)}`); }
+    } catch (failure) {
+      setError(t("err_read", { name: fileName(request.file), error: describe(failure) }));
+    }
     finally { locked.current = false; setBusy(false); }
   }
 
